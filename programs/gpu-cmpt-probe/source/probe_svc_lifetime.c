@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// SVC-PIN / SVC-SECURE / FUSE-DUMP: runs svc-lifetime.nso as nvkernel, gsv1 or vi2. Before each
+// SVC-PIN / PIN-REMAP / SVC-CHAT / SVC-SECURE / PAGE-MAP / FUSE-DUMP: runs svc-lifetime.nso as nvkernel, gsv1, chat or vi2. Before each
 // risky step the donor waits until this side has written the report to SD, so
 // the log still names the call after a console crash.
 #include "probe_common.h"
@@ -32,7 +32,7 @@ static Result launch(Service* hen, Service* sm_proxy, u64 program_id, u32 tag, c
     Result rc = probe_open_service(sm_proxy, "ldr:shel", &ldr);
     if (R_FAILED(rc))
         return rc;
-    char args[128];
+    char args[256];
     snprintf(args, sizeof(args), SVC_LIFETIME_ARG_PREFIX "%x%s", tag, extra);
     rc = serviceDispatchIn(&ldr, 0 /* SetProgramArgument */, program_id,
         .buffer_attrs = { SfBufferAttr_HipcMapAlias | SfBufferAttr_In },
@@ -125,11 +125,28 @@ void probe_svc_lifetime(Service* hen, Service* sm_proxy, u64 program_id, const c
     run_donor(hen, sm_proxy, program_id, "", path, NULL, log);
 }
 
-// Offsets whose read crashed, as " 1a0 2c4". 16 fit in the donor's arguments.
+void probe_pin_remap(Service* hen, Service* sm_proxy, FILE* log) {
+    run_donor(hen, sm_proxy, PID_NVKERNEL, " remap", PROBE_PIN_REMAP_LOG_PATH, NULL, log);
+}
+
+void probe_page_map(Service* hen, Service* sm_proxy, FILE* log) {
+    run_donor(hen, sm_proxy, PID_NVKERNEL, " map", PROBE_PAGE_MAP_LOG_PATH, NULL, log);
+}
+
+// Offsets whose read crashed, as " 1a0 2c4". Up to 48 fit in the donor's 256-byte args.
 #define FUSE_SKIP_PATH "sdmc:/kaihen/logs/fuse-skip.txt"
-#define FUSE_SKIP_MAX  (16u * 4u)
+#define FUSE_SKIP_MAX_ITEMS 48u
+#define FUSE_SKIP_MAX       (FUSE_SKIP_MAX_ITEMS * 4u)
 // The launcher's own copy of the dump, in case the user moves the other one.
 #define FUSE_LAST_PATH "sdmc:/kaihen/logs/fuse-last.txt"
+// Second fuse-page mapping in vi2's KAC (FUSE + 0x18000); separate skip/last
+// files so page-1 offsets never suppress page-2 reads.
+#define FUSE2_SKIP_PATH  "sdmc:/kaihen/logs/fuse-skip2.txt"
+#define FUSE2_LAST_PATH  "sdmc:/kaihen/logs/fuse-last2.txt"
+// Row-sample variant of the page-2 sweep (1 word per 16-byte row); its own
+// state files so sample skips never suppress full-sweep reads.
+#define FUSE2S_SKIP_PATH "sdmc:/kaihen/logs/fuse-skip2s.txt"
+#define FUSE2S_LAST_PATH "sdmc:/kaihen/logs/fuse-last2s.txt"
 
 // The donor writes "1a0: " before each read and the value after it, so a dump
 // that ends in "1a0: " names the read that crashed.
@@ -149,33 +166,98 @@ static bool crashed_offset(const char* path, u32* off, FILE* log) {
     return end == last + 3 && end[0] == ':' && end[1 + strspn(end + 1, " ")] == 0;
 }
 
-void probe_fuse_dump(Service* hen, Service* sm_proxy, FILE* log) {
-    char skip[FUSE_SKIP_MAX + 1] = "", line[192];
-    FILE* f = fopen(FUSE_SKIP_PATH, "rb");
+static size_t parse_skip_list(const char* raw, u32* out, size_t cap) {
+    size_t n = 0;
+    const char* p = raw;
+    while (p && *p && n < cap) {
+        char* end = NULL;
+        const unsigned long v = strtoul(p, &end, 16);
+        if (end == p) {
+            p++;
+            continue;
+        }
+        const u32 off = (u32)(v & 0xfffu);
+        bool dup = false;
+        for (size_t i = 0; i < n; i++) {
+            if (out[i] == off) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup)
+            out[n++] = off;
+        p = end;
+    }
+    return n;
+}
+
+static void fuse_dump_run(Service* hen, Service* sm_proxy, FILE* log, const char* skip_path,
+                          const char* last_path, const char* out_path, const char* suffix) {
+    char raw[FUSE_SKIP_MAX + 64] = "";
+    FILE* f = fopen(skip_path, "rb");
     if (f) {
-        skip[fread(skip, 1, FUSE_SKIP_MAX, f)] = 0;
+        raw[fread(raw, 1, sizeof(raw) - 1, f)] = 0;
         fclose(f);
     }
+    u32 skips[FUSE_SKIP_MAX_ITEMS];
+    size_t n_skips = parse_skip_list(raw, skips, FUSE_SKIP_MAX_ITEMS);
+
     u32 off = 0;
-    const bool crashed = crashed_offset(FUSE_LAST_PATH, &off, log) ||
-                         crashed_offset(PROBE_FUSE_LOG_PATH, &off, log);
-    char entry[8];
-    snprintf(entry, sizeof(entry), " %03x", off & 0xfffu);
-    if (crashed && !strstr(skip, entry)) {
-        const size_t len = strlen(skip);
-        if (len + 4u > FUSE_SKIP_MAX) {
-            probe_log_line(log, "[fuse-dump] 16 offsets crashed already; not trying more");
-            return;
+    const bool crashed = crashed_offset(last_path, &off, log) ||
+                         crashed_offset(out_path, &off, log);
+    bool dirty = false;
+    if (crashed) {
+        const u32 bad = off & 0xfffu;
+        bool present = false;
+        for (size_t i = 0; i < n_skips; i++) {
+            if (skips[i] == bad) {
+                present = true;
+                break;
+            }
         }
-        snprintf(skip + len, sizeof(skip) - len, "%s", entry);
-        f = fopen(FUSE_SKIP_PATH, "wb");
+        if (!present) {
+            if (n_skips >= FUSE_SKIP_MAX_ITEMS) {
+                probe_log_line(log, "[fuse-dump] 48 offsets crashed already; not trying more");
+                return;
+            }
+            skips[n_skips++] = bad;
+            dirty = true;
+        }
+    }
+
+    char skip[FUSE_SKIP_MAX + 1] = "";
+    size_t pos = 0;
+    for (size_t i = 0; i < n_skips; i++)
+        pos += (size_t)snprintf(skip + pos, sizeof(skip) - pos, " %03x", skips[i]);
+
+    if (dirty || (raw[0] && strcmp(raw, skip) != 0)) {
+        f = fopen(skip_path, "wb");
         const bool saved = f && fputs(skip, f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
         if ((f && fclose(f) != 0) || !saved) {
             probe_log_line(log, "[fuse-dump] could not save the skip list; nothing was run");
             return;
         }
     }
+    char line[320];
     snprintf(line, sizeof(line), "[fuse-dump] skipping after earlier crashes:%s", skip[0] ? skip : " none");
     probe_log_line(log, line);
-    run_donor(hen, sm_proxy, PID_VI2, skip, PROBE_FUSE_LOG_PATH, FUSE_LAST_PATH, log);
+    // The suffix must be the donor args' LAST token: the donor's skip parser
+    // stops at the first non-hex token (" p2" selects the second fuse page).
+    char extra[FUSE_SKIP_MAX + 8] = "";
+    snprintf(extra, sizeof(extra), "%s%s", skip, suffix);
+    run_donor(hen, sm_proxy, PID_VI2, extra, out_path, last_path, log);
+}
+
+void probe_fuse_dump(Service* hen, Service* sm_proxy, FILE* log) {
+    fuse_dump_run(hen, sm_proxy, log, FUSE_SKIP_PATH, FUSE_LAST_PATH, PROBE_FUSE_LOG_PATH, "");
+}
+
+void probe_fuse_dump2(Service* hen, Service* sm_proxy, FILE* log) {
+    fuse_dump_run(hen, sm_proxy, log, FUSE2_SKIP_PATH, FUSE2_LAST_PATH, PROBE_FUSE2_LOG_PATH,
+                  " p2");
+}
+
+void probe_fuse_dump2s(Service* hen, Service* sm_proxy, FILE* log) {
+    fuse_dump_run(hen, sm_proxy, log, FUSE2S_SKIP_PATH, FUSE2S_LAST_PATH, PROBE_FUSE2S_LOG_PATH,
+                  " p2 p2s");
 }

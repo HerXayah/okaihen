@@ -913,7 +913,7 @@ void probeFecsExternalReadMethod(u64 va_bar0, u32 mode, u64 custom_pa,
                             append("  GPU-pool deep dump complete (3x256 words)\n");
                             external_read_ok = true;
                         }
-                    } else if (gate_opened && mode == 20) {
+                    } else if (gate_opened && (mode == 20 || mode == 36)) {
                         // v48 FAST FULL-REACH SMMU MAP + DYNAMIC >4 GiB HIGH-WINDOW DUMP (~15 s).
                         // Uses the verified 70k reads/s fast spin-poll path with
                         // proper 40-bit METHOD_DATA ((pa >> 32) & 0xff):
@@ -1039,6 +1039,10 @@ void probeFecsExternalReadMethod(u64 va_bar0, u32 mode, u64 custom_pa,
                         const u32 phase_a_start = (g_dense_cursor != 0u && g_dense_cursor < kTotalBlks)
                                                       ? g_dense_cursor
                                                       : 0u;
+                        // Mode 36: blocks whose first word carries the launcher's marker.
+                        constexpr u32 kMaxMarked = 40u;
+                        u32 marked[kMaxMarked] = {};
+                        u32 marked_count = 0;
                         for (u32 b = phase_a_start; b < kTotalBlks && !method_hung; b++) {
                             if (b >= kWprSkipLo && b < kWprSkipHi)
                                 continue;
@@ -1049,6 +1053,9 @@ void probeFecsExternalReadMethod(u64 va_bar0, u32 mode, u64 custom_pa,
                             if (v != 0xffffffffu) {
                                 hit[b] = (v != 0u) ? 2u : 1u;
                                 hit_count++;
+                                if (mode == 36u && (v & 0xfffffe00u) == custom_expected &&
+                                    marked_count < kMaxMarked)
+                                    marked[marked_count++] = b;
                                 if (b >= kHiStartBlk)
                                     hi_hit_count++;
                                 if (first_hit == 0xffffffffu)
@@ -1066,6 +1073,46 @@ void probeFecsExternalReadMethod(u64 va_bar0, u32 mode, u64 custom_pa,
                                           last_hit, static_cast<double>(ns) / 1e9,
                                           static_cast<double>(total_reads) * 1e9 /
                                               static_cast<double>(ns ? ns : 1ULL));
+                            append(line);
+                        }
+                        if (mode == 36u) {
+                            // First word of each 4 KiB page. The launcher wrote
+                            // marker | page index there, so a match proves which
+                            // of its pages FECS can read.
+                            auto readPages = [&](u32 b) {
+                                char pages[16 * 4 + 1] = {};
+                                u32 own = 0, blind = 0, other = 0;
+                                for (u32 i = 0; i < 16u && !method_hung; i++) {
+                                    const u32 v = readOne((static_cast<u64>(b) << 16) + i * 0x1000ULL);
+                                    char* out = pages + i * 4u;
+                                    if (v == 0xffffffffu) {
+                                        blind++;
+                                        std::memcpy(out, " ---", 5);
+                                    } else if ((v & 0xfffffe00u) == custom_expected) {
+                                        own++;
+                                        std::snprintf(out, 5, " %03x", v & 0xfffu);
+                                    } else {
+                                        other++;
+                                        std::memcpy(out, " ???", 5);
+                                    }
+                                }
+                                std::snprintf(line, sizeof(line),
+                                              "  [granule] block=0x%010llx own=%u blind=%u other=%u pages:%s\n",
+                                              static_cast<unsigned long long>(b) << 16, own, blind,
+                                              other, pages);
+                                append(line);
+                            };
+                            const u32 known = static_cast<u32>(custom_pa >> 16);
+                            const bool known_ok = known != 0u && known < kTotalBlks &&
+                                                  !(known >= kWprSkipLo && known < kCarveoutHi);
+                            if (known_ok && !method_hung)
+                                readPages(known);
+                            for (u32 i = 0; i < marked_count && !method_hung; i++)
+                                if (!known_ok || marked[i] != known)
+                                    readPages(marked[i]);
+                            std::snprintf(line, sizeof(line),
+                                          "  [granule] marked_blocks=%u map_done=%u\n",
+                                          marked_count, method_hung ? 0u : 1u);
                             append(line);
                         }
                         // Record coalesced >4 GiB windows (up to 64) and log ALL >4 GiB windows

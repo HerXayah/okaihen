@@ -22,7 +22,7 @@ static Result set_nvgpu_donor_args(Service* sm_proxy, bool read_bar0, u32 tag,
 
     char arg_str[96];
     int len;
-    if (fecs_mode == 11 || fecs_mode == 13) {
+    if (fecs_mode == 11 || fecs_mode == 13 || fecs_mode == 36) {
         len = snprintf(arg_str, sizeof(arg_str), "KHNV1 %u 1 %x %u %llx %x",
                        read_bar0 ? 1u : 0u, tag, fecs_mode,
                        (unsigned long long)pin_pa, pin_expected);
@@ -486,11 +486,18 @@ static void run_nvgpu_donor_mode(Service* hen, Service* sm_proxy, bool read_bar0
             // newest report (scratch file) until the completion marker
             // appears, so the menu action blocks until the dump is complete.
             static const char* kPollPath = "sdmc:/kaihen/logs/.donor-poll.tmp";
-            // Mode 20 (full dump) polls every 3 s instead of 1 s to avoid
+            // Mode 20/40 (full dumps) poll every 3 s instead of 1 s to avoid
             // saturating erpt:r IPC while the donor writes packed segments.
-            const u32 poll_step_s = (fecs_mode == 20u) ? 3u : 1u;
-            const u32 kMaxElapsedS = (fecs_mode == 20u) ? 7200u : 180u;
-            const u32 ui_period_s = (fecs_mode == 20u) ? 6u : 5u;
+            const u32 poll_step_s = (fecs_mode == 20u || fecs_mode == 40u) ? 3u : 1u;
+            const u32 kMaxElapsedS =
+                (fecs_mode == 20u) ? 7200u : (fecs_mode == 40u) ? 300u : 180u;
+            const u32 ui_period_s = (fecs_mode == 20u || fecs_mode == 40u) ? 6u : 5u;
+            // Modes 34/35/39/40 may pause GPU work, and then a screen update
+            // can hang. Save the report first; the menu updates the screen
+            // after.
+            const bool update_screen =
+                fecs_mode != 34u && fecs_mode != 35u && fecs_mode != 39u && fecs_mode != 40u &&
+                fecs_mode != 41u;
             u32 polls = 0;
             u32 elapsed_s = 0;
             bool done = false;
@@ -543,7 +550,8 @@ static void run_nvgpu_donor_mode(Service* hen, Service* sm_proxy, bool read_bar0
                         }
                     }
                     printf("%s\n", ui);
-                    consoleUpdate(NULL);
+                    if (update_screen)
+                        consoleUpdate(NULL);
                 }
             }
             snprintf(line, sizeof(line),
@@ -555,15 +563,24 @@ static void run_nvgpu_donor_mode(Service* hen, Service* sm_proxy, bool read_bar0
         size_t got = 0;
         const char* bin_path = out_path;
         char bin_buf[128];
-        if (fecs_mode == 20u || fecs_mode == 23u) {
+        const bool collect_bin =
+            fecs_mode == 20u || fecs_mode == 23u || fecs_mode == 40u || fecs_mode == 41u;
+        if (collect_bin) {
             mkdir("sdmc:/kaihen/dumps", 0777);
-            snprintf(bin_buf, sizeof(bin_buf),
-                     "sdmc:/kaihen/dumps/gpupool-full-%04x.bin", tag);
+            if (fecs_mode == 40u)
+                snprintf(bin_buf, sizeof(bin_buf),
+                         "sdmc:/kaihen/dumps/gsp-dump-%04x.bin", tag);
+            else if (fecs_mode == 41u)
+                snprintf(bin_buf, sizeof(bin_buf),
+                         "sdmc:/kaihen/dumps/prgnlcl-dump-%04x.bin", tag);
+            else
+                snprintf(bin_buf, sizeof(bin_buf),
+                         "sdmc:/kaihen/dumps/gpupool-full-%04x.bin", tag);
             bin_path = bin_buf;
         }
         Result frc = fetch_nvgpu_attachment(
             sm_proxy, needle, bin_path, fecs_run, fecs_mode, tag, &got, log,
-            fecs_mode == 20u || fecs_mode == 23u, false, out_path);
+            collect_bin, false, out_path);
         snprintf(line, sizeof(line), "[nvgpu-donor] erpt_fetch('%s')=0x%08x bytes=%zu -> %s",
                  needle, frc, got, out_path);
         probe_log_line(log, line);
@@ -630,6 +647,11 @@ void probe_run_nvgpu_donor_fecs23_cursor(Service* hen, Service* sm_proxy,
 void probe_run_nvgpu_donor_fecs_custom(Service* hen, Service* sm_proxy, u64 pin_pa,
                                        u32 pin_expected, FILE* log) {
     run_nvgpu_donor_mode(hen, sm_proxy, true, 11, pin_pa, pin_expected, log, 0u);
+}
+
+void probe_run_nvgpu_donor_granule(Service* hen, Service* sm_proxy, u64 block_pa,
+                                   u32 marker, FILE* log) {
+    run_nvgpu_donor_mode(hen, sm_proxy, true, 36, block_pa, marker, log, 0u);
 }
 
 void probe_run_nvgpu_donor_fecs13(Service* hen, Service* sm_proxy, u64 pin_pa,

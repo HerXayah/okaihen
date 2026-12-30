@@ -129,6 +129,11 @@ static void run_nvgpu_fecs9(Service* hen, Service* sm_proxy, FILE* f) {
     probe_run_nvgpu_donor_fecs(hen, sm_proxy, 9, f);
 }
 
+static void run_nvgpu_fecs37(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [PAGE-EXPOSE] REGISTER ONE OWN IMAGE PAGE (gpuk:drv 415), READ ITS 64 KiB BLOCK ===");
+    probe_run_nvgpu_donor_fecs(hen, sm_proxy, 37, f);
+}
+
 static void run_nvgpu_fecs10(Service* hen, Service* sm_proxy, FILE* f) {
     probe_log_line(f, "=== [FECS-D10] METHOD 0x67 EXTERNAL READ (HELPER 0x509 XDLD) ===");
     probe_run_nvgpu_donor_fecs(hen, sm_proxy, 10, f);
@@ -219,6 +224,36 @@ static void run_nvgpu_gsp_sched(Service* hen, Service* sm_proxy, FILE* f) {
 static void run_nvgpu_gsp_emem(Service* hen, Service* sm_proxy, FILE* f) {
     probe_log_line(f, "=== [GSP-EMEM] GSP QUEUE MEMORY DUMP (mode 33) ===");
     probe_run_nvgpu_donor_fecs(hen, sm_proxy, 33, f);
+}
+
+static void run_nvgpu_gsp_read(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [GSP-READ] GSP COMMAND 0x10 READ TEST (mode 34, WRITES LIVE QUEUE) ===");
+    probe_run_nvgpu_donor_fecs(hen, sm_proxy, 34, f);
+}
+
+static void run_nvgpu_gsp_read_sys(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [GSP-READ-SYS] GSP SYSTEM MEMORY READ TEST (mode 35, WRITES LIVE QUEUE) ===");
+    probe_run_nvgpu_donor_fecs(hen, sm_proxy, 35, f);
+}
+
+static void run_nvgpu_gsp_read_mem(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [GSP-READ-MEM] GSP DMEM/IMEM/ACR-TAIL/L2-PRIV READS (mode 39, WRITES LIVE QUEUE, REBOOT AFTER) ===");
+    probe_run_nvgpu_donor_fecs(hen, sm_proxy, 39, f);
+}
+
+static void run_nvgpu_gsp_dump(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [GSP-DUMP] FULL RETAIL GSP EMEM/IMEM/DMEM DUMP (mode 40, WRITES LIVE QUEUE, ~2 MIN, REBOOT AFTER) ===");
+    probe_run_nvgpu_donor_fecs(hen, sm_proxy, 40, f);
+}
+
+static void run_nvgpu_prgnlcl(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [PRGNLCL] PROBE + DUMP THE PMP-ALLOWED PRGNLCL 0x1400000 APERTURE (mode 41, WRITES LIVE QUEUE, REBOOT AFTER) ===");
+    probe_run_nvgpu_donor_fecs(hen, sm_proxy, 41, f);
+}
+
+static void run_nvgpu_gsp_bar0_ro(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [GSP-BAR0-RO] BAR0 SECURITY/PLM/BCR SNAPSHOT (mode 38, pure read-only) ===");
+    probe_run_nvgpu_donor_fecs(hen, sm_proxy, 38, f);
 }
 
 static void run_nvgpu_fecs27(Service* hen, Service* sm_proxy, FILE* f) {
@@ -600,6 +635,16 @@ static void run_fuse_dump(Service* hen, Service* sm_proxy, FILE* f) {
     probe_fuse_dump(hen, sm_proxy, f);
 }
 
+static void run_fuse_dump2(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [FUSE-DUMP2] READ THE SECOND FUSE PAGE 0x03828000 AS vi2 (read-only, MAY CRASH) ===");
+    probe_fuse_dump2(hen, sm_proxy, f);
+}
+
+static void run_fuse_dump2s(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [FUSE-DUMP2S] ROW-SAMPLE THE SECOND FUSE PAGE 0x03828000 (1 word per 16-byte row, MAY CRASH) ===");
+    probe_fuse_dump2s(hen, sm_proxy, f);
+}
+
 static void run_tsec(Service* hen, Service* sm_proxy, FILE* f) {
     probe_log_line(f, "=== [TSEC] TSEC KAC-DONOR PROBE (SAFE METADATA) ===");
     probe_run_tsec_donor(hen, sm_proxy, f);
@@ -655,6 +700,16 @@ static void run_gpu_free(Service* hen, Service* sm_proxy, FILE* f) {
     probe_gpu_free(hen, sm_proxy, f);
 }
 
+static void run_gpu_granule_415(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [GRANULE-415] DOES gpuk:drv CMD 415 OPEN OUR OWN HEAP PAGE? ===");
+    probe_gpu_granule_415(hen, sm_proxy, f);
+}
+
+static void run_gpu_granule(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [GPU-GRANULE] WHICH PAGES DOES REGISTERING ONE 4 KiB PAGE EXPOSE? ===");
+    probe_gpu_granule(hen, sm_proxy, f);
+}
+
 static void run_gpu_race(Service* hen, Service* sm_proxy, FILE* f) {
     probe_log_line(f, "=== [GPU-RACE] UNMAP OUR PAGE WHILE THE GPU IS READING IT ===");
     probe_gpu_race(hen, sm_proxy, f);
@@ -663,6 +718,21 @@ static void run_gpu_race(Service* hen, Service* sm_proxy, FILE* f) {
 static void run_svc_pin(Service* hen, Service* sm_proxy, FILE* f) {
     probe_log_line(f, "=== [SVC-PIN] MISMATCHED SVC 0x81/0x82 + 0x84/0x85 (MAY CRASH) ===");
     probe_svc_lifetime(hen, sm_proxy, PID_NVKERNEL, PROBE_SVC_PIN_LOG_PATH, f);
+}
+
+static void run_pin_remap(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [PIN-REMAP] UNMAP, ALIAS OR REPROTECT OUR OWN PINNED PAGES (MAY CRASH) ===");
+    probe_pin_remap(hen, sm_proxy, f);
+}
+
+static void run_svc_chat(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [SVC-CHAT] MISMATCHED SVC 0x90/0x91 (MAY CRASH) ===");
+    probe_svc_lifetime(hen, sm_proxy, PID_CHAT, PROBE_SVC_CHAT_LOG_PATH, f);
+}
+
+static void run_page_map(Service* hen, Service* sm_proxy, FILE* f) {
+    probe_log_line(f, "=== [PAGE-MAP] DOES A SYSTEM PROCESS SHARE 64 KiB BLOCKS? (OWN PAGES ONLY) ===");
+    probe_page_map(hen, sm_proxy, f);
 }
 
 static void run_svc_secure(Service* hen, Service* sm_proxy, FILE* f) {
@@ -693,9 +763,15 @@ static const ProbeItem kProbes[] = {
     { "KIP-WATCH-GET", "collect the watcher's reports",              PROBE_KIP_WATCH_LOG_PATH,  NULL,                     run_kip_watch_get },
     { "GPU-UNMAP",  "GPU reads our page after unmap (REBOOT AFTER)", PROBE_LOG_PATH,            NULL,                     run_gpu_unmap },
     { "GPU-FREE",   "GPU reads our page after release (REBOOT AFTER)", PROBE_LOG_PATH,          NULL,                     run_gpu_free },
+    { "GPU-GRANULE","pages exposed by 1 registered page, and after release", PROBE_LOG_PATH,     PROBE_DONOR_NSO_PATH,     run_gpu_granule },
+    { "PAGE-MAP",   "does a system process share 64 KiB blocks? (own pages only)", PROBE_PAGE_MAP_LOG_PATH, PROBE_SVC_LIFETIME_NSO_PATH, run_page_map },
+    { "GRANULE-415","control: cmd 415 on our heap page, then the GPU-GRANULE way", PROBE_LOG_PATH, PROBE_DONOR_NSO_PATH, run_gpu_granule_415 },
+    { "PAGE-EXPOSE","register 1 own page (gpuk:drv 415), read its block (reboot after)", PROBE_FECS_LOG_PATH, PROBE_DONOR_NSO_PATH, run_nvgpu_fecs37 },
     { "GPU-RACE",   "unmap while the GPU is reading (REBOOT AFTER)", PROBE_LOG_PATH,            NULL,                     run_gpu_race },
     { "SVC-SECURE", "bad 0x87/0x88 releases (MAY CRASH)",            PROBE_SVC_SECURE_LOG_PATH, PROBE_SVC_LIFETIME_NSO_PATH, run_svc_secure },
     { "SVC-PIN",    "bad 0x81-0x85 releases (MAY CRASH)",            PROBE_SVC_PIN_LOG_PATH,    PROBE_SVC_LIFETIME_NSO_PATH, run_svc_pin },
+    { "PIN-REMAP",  "unmap/alias/reprotect a pinned page (MAY CRASH)", PROBE_PIN_REMAP_LOG_PATH, PROBE_SVC_LIFETIME_NSO_PATH, run_pin_remap },
+    { "SVC-CHAT",   "bad 0x90/0x91 releases (MAY CRASH)",            PROBE_SVC_CHAT_LOG_PATH,   PROBE_SVC_LIFETIME_NSO_PATH, run_svc_chat },
     { "SM+NV",      "SM sweep + nvdrvdbg + nvgem + tsec:m",          PROBE_LOG_PATH,            NULL,                     run_sm_nv_tsec },
     { "NVDRV:T",    "nvdrv:t (0xffffffff) + GPU IOCTLs + nvdrv:s",   PROBE_LOG_PATH,            NULL,                     run_nvdrv_priv },
     { "GPUK",       "gpuk:drv + gpuk:gsv read-only TIPC",            PROBE_LOG_PATH,            NULL,                     run_gpuk },
@@ -736,6 +812,12 @@ static const ProbeItem kProbes[] = {
     { "GSP-MEM",    "GSP: read mailboxes + 1 word IMEM/DMEM (MAY CRASH, reboot after)", PROBE_FECS_LOG_PATH, PROBE_DONOR_NSO_PATH, run_nvgpu_gsp_mem },
     { "GSP-SCHED",  "GSP: scheduler counter + queue registers (RO)",               PROBE_FECS_LOG_PATH,     PROBE_DONOR_NSO_PATH, run_nvgpu_gsp_sched },
     { "GSP-EMEM",   "GSP: dump scheduler queue memory (MAY CRASH, reboot after)", PROBE_FECS_LOG_PATH,     PROBE_DONOR_NSO_PATH, run_nvgpu_gsp_emem },
+    { "GSP-READ",   "GSP: scheduler reads 1 register (WRITES, MAY HANG, reboot)", PROBE_FECS_LOG_PATH,     PROBE_DONOR_NSO_PATH, run_nvgpu_gsp_read },
+    { "GSP-READ-SYS","GSP: + 1 word system memory (WRITES, MAY HANG, reboot)",   PROBE_FECS_LOG_PATH,     PROBE_DONOR_NSO_PATH, run_nvgpu_gsp_read_sys },
+    { "GSP-READ-MEM","GSP: read DMEM/IMEM/ACR tail + L2-PRIV (WRITES LIVE QUEUE, REBOOT AFTER)", PROBE_FECS_LOG_PATH, PROBE_DONOR_NSO_PATH, run_nvgpu_gsp_read_mem },
+    { "GSP-DUMP",   "GSP: dump full retail EMEM/IMEM/DMEM -> dumps/gsp-dump-<tag>.bin (WRITES, ~2 min, REBOOT AFTER)", PROBE_FECS_LOG_PATH, PROBE_DONOR_NSO_PATH, run_nvgpu_gsp_dump },
+    { "PRGNLCL",    "B4: probe+dump the PMP-allowed PRGNLCL 0x1400000 aperture (WRITES, REBOOT AFTER)", PROBE_FECS_LOG_PATH, PROBE_DONOR_NSO_PATH, run_nvgpu_prgnlcl },
+    { "GSP-BAR0-RO","BAR0 security snapshot: fuse + PFB PLMs + WPR + GSP DMA + PRISCV BCR (pure RO)", PROBE_FECS_LOG_PATH, PROBE_DONOR_NSO_PATH, run_nvgpu_gsp_bar0_ro },
     { "GSP-SYNC",   "nvservices: read the 2 IDs behind GSP command 0x10",       PROBE_LOG_PATH,          NULL,                 run_gsp_sync },
     { "PMU-AXI",    "PMU AXI-alias compare PA 0x0010a000 vs BAR0 (RO)",            PROBE_FECS_LOG_PATH,     PROBE_DONOR_NSO_PATH, run_nvgpu_fecs27 },
     { "FECS-D20C",  "FECS: dense-cursor full-surface sweep (auto-loop)",             PROBE_FECS_LOG_PATH,     PROBE_DONOR_NSO_PATH, run_nvgpu_fecs20c },
@@ -749,6 +831,8 @@ static const ProbeItem kProbes[] = {
     { "NVKERNEL",   "nvkernel donor: SVC 0x81 + 20 MiB carveout",    PROBE_NVKERNEL_LOG_PATH,   PROBE_NVKERNEL_NSO_PATH,  run_nvkernel },
     { "BUS+DT",     "Bus donor: 27 MMIO + pinmux + 313-node DT",     PROBE_BUS_LOG_PATH,        PROBE_BUS_NSO_PATH,       run_bus },
     { "FUSE-DUMP",  "read the fuse page as vi2 (read-only, MAY CRASH)", PROBE_FUSE_LOG_PATH,       PROBE_SVC_LIFETIME_NSO_PATH, run_fuse_dump },
+    { "FUSE-DUMP2", "read the second fuse page 0x03828000 as vi2 (read-only, MAY CRASH)", PROBE_FUSE2_LOG_PATH, PROBE_SVC_LIFETIME_NSO_PATH, run_fuse_dump2 },
+    { "FUSE-DUMP2S","row-sample the second fuse page (1 word per 16-byte row, MAY CRASH)", PROBE_FUSE2S_LOG_PATH, PROBE_SVC_LIFETIME_NSO_PATH, run_fuse_dump2s },
     { "TSEC",       "tsec donor: 2 ranges metadata + SAC",           PROBE_TSEC_DONOR_LOG_PATH, PROBE_TSEC_DONOR_NSO_PATH,run_tsec },
     { "HOST1X",     "host1x donor: 5 ranges + 7 clk + spl:nv sweep", PROBE_HOST1X_LOG_PATH,     PROBE_HOST1X_NSO_PATH,    run_host1x },
     { "PTM",        "ptm.prod: set:cal + soctherm + i2c + psm",      PROBE_PTM_LOG_PATH,        PROBE_PTM_NSO_PATH,       run_ptm },
@@ -766,9 +850,9 @@ static const size_t kProbeCount = sizeof(kProbes) / sizeof(kProbes[0]);
 // completed one-shot diagnostics are hidden from the menu; their code paths
 // remain in kProbes for future re-use. Re-show an entry by adding its tag here.
 static const char* kVisibleTags[] = {
-    "FECS-D28", "FECS-D29", "FECS-D30", "KIP-WATCH", "KIP-WATCH-GET", "GPU-UNMAP", "GPU-FREE", "GPU-RACE", "FUSE-DUMP", "SVC-SECURE", "SVC-PIN",
+    "FECS-D28", "FECS-D29", "FECS-D30", "KIP-WATCH", "KIP-WATCH-GET", "GPU-UNMAP", "GPU-FREE", "GPU-GRANULE", "PAGE-MAP", "PAGE-EXPOSE", "GRANULE-415", "GPU-RACE", "FUSE-DUMP", "FUSE-DUMP2", "FUSE-DUMP2S", "SVC-SECURE", "SVC-PIN", "PIN-REMAP", "SVC-CHAT",
     "ACTMON-CAR", "BUS+DT", "ERPT-DRAIN", "FECS-D20C", "FECS-D22", "FECS-D23", "CUBIN-TAIL", "BAR0-FALCON",
-    "PMU-DEEP", "GSP-MEM", "GSP-SCHED", "GSP-EMEM", "GSP-SYNC", "PMU-AXI", "NVKERNEL", "HOST1X", "TSEC", "GPUK", "GPUK-FUZZ", "GPUK-SLICEMAP", "NVGPU", "GMMU-GSV", "GMMU-DONOR", "AM-RESIDENT", "CREPORT", "SASS-POC", "CUBIN-RUN", "SASS-GSV",
+    "PMU-DEEP", "GSP-MEM", "GSP-SCHED", "GSP-EMEM", "GSP-READ", "GSP-READ-SYS", "GSP-READ-MEM", "GSP-BAR0-RO", "GSP-DUMP", "PRGNLCL", "GSP-SYNC", "PMU-AXI", "NVKERNEL", "HOST1X", "TSEC", "GPUK", "GPUK-FUZZ", "GPUK-SLICEMAP", "NVGPU", "GMMU-GSV", "GMMU-DONOR", "AM-RESIDENT", "CREPORT", "SASS-POC", "CUBIN-RUN", "SASS-GSV",
 };
 static const ProbeItem* kProbesVis[sizeof(kVisibleTags) / sizeof(kVisibleTags[0])];
 static size_t kVisCount = sizeof(kVisibleTags) / sizeof(kVisibleTags[0]);

@@ -26,6 +26,8 @@ bool pollDmemValue(const Port& port, u32 addr, u32 flags, u32 expected,
 
 } // namespace
 
+extern u32 g_dense_cursor; // fecs_ext_read_audit.cpp
+
 void probeFecsDmem(u64 va_bar0, u32 mode, u64 custom_pa, u32 custom_expected,
                    AppendFn append) {
     char line[320];
@@ -81,6 +83,41 @@ void probeFecsDmem(u64 va_bar0, u32 mode, u64 custom_pa, u32 custom_expected,
     }
     if (mode == 20) {
         probeFecsExternalReadMethod(va_bar0, 20, 0, 0, append);
+        return;
+    }
+    if (mode == 36) {
+        // A cursor past the end keeps the full coarse map and dumps nothing.
+        g_dense_cursor = 0xffffffu;
+        probeFecsExternalReadMethod(va_bar0, 36, custom_pa, custom_expected, append);
+        return;
+    }
+    if (mode == 37) {
+        // PAGE-EXPOSE: register one own image page, then granule-read its block.
+        probeGpukExposePage(va_bar0, append);
+        return;
+    }
+    if (mode == 38) {
+        // B1 GSP-BAR0-RO: pure read-only security snapshot (fuse, PFB PLMs,
+        // WPR/VPR control, GSP falcon DMA/PLM, PRISCV BCR). Zero writes.
+        probeGspBar0RoSnapshot(va_bar0, append);
+        return;
+    }
+    if (mode == 39) {
+        // B2 GSP-READ-MEM: live-scheduler reads of DMEM/IMEM landmarks, ACR
+        // tail and L2-PRIV registers. WRITES THE LIVE QUEUE — reboot after.
+        probeGspReadMem(va_bar0, append);
+        return;
+    }
+    if (mode == 40) {
+        // B3 GSP-DUMP: full live EMEM/IMEM/DMEM dump as three raw binary
+        // sections. WRITES THE LIVE QUEUE (ring-wrap protocol) — reboot after.
+        probeGspFullDump(va_bar0, append);
+        return;
+    }
+    if (mode == 41) {
+        // B4 PRGNLCL: probe + dump the PMP-allowed 0x01400000 aperture, then
+        // confirmatory PMP-expected trap probes last. WRITES THE LIVE QUEUE.
+        probeGspPrgnlclDump(va_bar0, append);
         return;
     }
     if (mode == 22) {
@@ -212,6 +249,10 @@ void probeFecsDmem(u64 va_bar0, u32 mode, u64 custom_pa, u32 custom_expected,
     }
     if (mode == 33) {
         probeGspQueueMemory(va_bar0, append);
+        return;
+    }
+    if (mode == 34 || mode == 35) {
+        probeGspCommandRead(va_bar0, mode == 35, append);
         return;
     }
     if (mode == 23) {

@@ -494,7 +494,7 @@ the debug build, not proof that the two builds are identical.
 ### Verdict
 - Useful as a readable guide to the production scheduler and ACR.
 - No production keys, no WPR1 access, no code execution on the GSP.
-- Sending our own commands to the live queue was not done.
+- Sending our own commands to the live queue: done later the same day, see the next addendum.
 
 ### Still unknown
 - Whether the production and debug builds differ in places we have not compared.
@@ -503,3 +503,37 @@ the debug build, not proof that the two builds are identical.
 
 Code: modes 31-33 in `programs/donors/nvgpu-probe/source/gsp_mem_audit.cpp`; `GSP-SYNC` in
 `programs/gpu-cmpt-probe/source/probe_nvdrv.c`.
+
+---
+
+## Thread 7 addendum 2 (2026-12-27): GSP read test, and where the ACR key goes
+
+### Live command 0x10 read test (console)
+| Test | Tag | Result |
+|---|---|---|
+| `GSP-READ` (mode 34) | 7f07 | Marker in its own packet and GPU register `0x110108` both MATCH |
+| `GSP-READ-SYS` (mode 35) | fd44 | Same two MATCH; `0x8060000083090000` got no reply within 1 s, GSP silent until reboot |
+
+- The GSP reads GPU registers and its own queue memory for us. This is the first proven read
+  through the GSP.
+- The one physical memory address tried failed. The `0x8060...` window came from an address
+  check in the crypto engine's copy code (`0x10537c`), not from DMA code, so it was a bad guess.
+- After either test the scheduler has lost nvservices' counters. Reboot.
+
+### Scheduler commands (static, debug image)
+- None of the 12 commands checked, nor the main loop, reaches the crypto engine.
+- The scheduler never touches the GSP DMA registers. The ACR does (`0x110114`-`0x110128`).
+- Commands `0x04` and `0x11` pass a memory address to the run-list registers. Nothing comes back.
+
+### ACR key handling (static, debug image)
+- The ACR selects its key by slot number with the crypto engine's secret instruction
+  (`0x102d54`, `0x102e92`). The key goes into engine register 0, not into memory.
+- The fixed store commands only export registers 1, 2 and 3: cipher data and random numbers
+  (`0x10309c`, `0x103124`, `0x1030fa`, `0x103156`, `0x10425c`). None exports register 0.
+- Opcode names are from memory of public Falcon notes, but fit the way the code uses them.
+- So reading GSP memory or WPR1 should give decrypted firmware at best, not this key.
+  Production is assumed to work the same way; that is not proven.
+
+### Verdict
+- No key obtained, and no route to one found through the GSP.
+- Not tested: the GSP DMA registers from the CPU side (read-only check first).

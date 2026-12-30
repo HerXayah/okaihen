@@ -82,6 +82,15 @@ public:
     bool active() const { return active_; }
     size_t numSlots() const { return num_slots_; }
 
+    // Longest report that flush() can hold; it drops anything after that.
+    size_t capacity() const {
+        size_t least = SIZE_MAX;
+        for (size_t i = 0; i < dataSlots(); i++)
+            least = slot_sz_[i] < least ? slot_sz_[i] : least;
+        const size_t meta = HeaderReserve + ChunkMetaMax + 1;
+        return dataSlots() && least > meta ? (least - meta) * dataSlots() : 0;
+    }
+
     // Writes the current report buffer across the data slots as KHNK1 chunks.
     void flush(const char* report, size_t pos) {
         if (!active_ || pos == 0 || !report)

@@ -30,7 +30,7 @@ All private SVC wrappers live at `nvkernel` `.text` `0x248..0x344` (`SHA-256 333
 | `0x84` | `0x248` | `svc #0x84(w0=client_proc_handle, x1=remote_va, x2=size) -> w0` | **1** (`0x148cd4`) | Maps client-donated memory into `nvkernel`'s **`RemoteRegion`** (`svcGetInfo` ids `29/30`, 4 GiB ASLR window). Error map (`0x148ce8`): `0xce01`→`0x1203`, `0xd001`/`0x10801`→`0x1003`, `0xd401`→`0x3ec03`, `0xe401`→`0x3ea03`, `0xfa01`→`0x40603`. |
 | `0x85` | `0x250` | `svc #0x85(w0=client_proc_handle, x1=remote_va, x2=size) -> w0` | **15** (`0xdd860..0xe780c`, `0x148da4`) | Unmaps `RemoteRegion` mapping created by `SVC 0x84`. Nonzero return asserts (`0x148dbc`). |
 | `0x90` | `0x308` | `svc #0x90(x0=aslr_va, x1=size) -> w0` | 1 (`0x146d14`) | `MapInsecurePhysicalMemory`: allocates insecure physical RAM into ASLR region (used at startup `c160 -> 0x146a20` for 6 MiB `0x395000` physical pool). |
-| `0x91` | `0x310` | `svc #0x91(x0=aslr_va, x1=size) -> w0` | 1 (`0x146db4`) | `UnmapInsecurePhysicalMemory`: releases `SVC 0x90` mapping. |
+| `0x91` | `0x310` | `svc #0x91(x0=aslr_va, x1=size) -> w0` | 1 (`0x146db4`) | `UnmapInsecurePhysicalMemory`. **The `svc #0x91` thunk (`0x310`) is in nvkernel's binary, but nvkernel's KAC does NOT grant `0x91`** (verified 2026-12-28 from NPDM bytes; `0x146db4`→`0x310` is shared-allocator code nvkernel never reaches — its startup pool is mapped once via `0x90` and never unmapped). Only `chat` (`040000000000004a`) is KAC-granted `0x91`. |
 | `0x51`/`0x52` | `0x2d8`/`0x2e0` | `MapTransferMemory` / `UnmapTransferMemory` | 1 / 2 (`0x148bec`, `0x148650`, `0x148744`) | Used by `KTransferedInsecureMemoryAllocator` / `KTransferedSecureMemoryAllocator` for client-donated TransferMemory pools. |
 
 ### 2.2 All Six `SVC 0x81` (`PinAndQueryPhysicalExtent`) Paths in `nvkernel`
@@ -92,9 +92,9 @@ Decoding all **68** `SystemDump/*/exefs/main.npdm` KAC descriptors proves that *
 | 3 | **`Bus`** (`0x0a`) | **`0x02610000..0x02640000`** (4× GPCDMA ch) + GPIO (`0x0220/221/c2f`) + pinmux + I2C/UART/SPI (`0x0318..32d`, `0x0c24..c37`) + `SVC 0x4e` | **Tegra GPCDMA (4 channels: mem↔mem & MMIO↔mem)** | **Direct MMIO-programmed DMA controller** (`0x13044`, `0x17954..0x17c10`): `+0x00 CSR`, `+0x04 STATUS` (bit 31 BUSY), `+0x08 CSRE`, `+0x0c SRC_PTR`, `+0x10 DST_PTR`, `+0x14 HIGH_ADDR`, `+0x18 MC_SEQ`, `+0x1c MMIO_SEQ`, `+0x20 WCOUNT`, `+0x28 WORD_XFER`. **Strictly behind EL1 SMMU `DeviceName 0x02`** (`0x15694`/`0x156b0`, 4 GiB `DevAS`, `SVC 0x59` at `0x158e8`). |
 | 4 | **`pcie`** (`0x1d`) | RP 0/1/2 `0x1410/1412/14140000` (`0x11000` ea), ECAM/BAR `0x30/32/34000000` (`+0/40k/80k`), **`0x56600000` (8 MiB)**, `0x03e1..3e8000` | **PCIe RP iATU/eDMA + Endpoint Bus-Master DMA (WLAN `0x0d`, Eth `0x0e`, NVMe microSD Express `0x0f`)** | Attaches `DeviceName 0x0c..0x0f` (`ctrl \| 0xc`, `0x1f7f8`) to **320 MiB `DevAS` (`0x54000000..0x68000000`, `0x1f8b8`)**. Identity-maps 6 MiB of KAC `0x56600000` into IOVA `0x56600000` in 64 KiB `SVC 0x59` chunks (`0x24034..0x2405c`); dynamic client DMA (`cmd 11/12`) allocates from `0x58000000+0x10000000` (256 MiB) via `SVC 0x59`. |
 | 5 | **`host1x`** (`0x65`) | `0x13e00000` (Host1x), `0x15340000` (VIC), `0x15480000` (NVDEC), `0x154c0000` (NVENC), `0x80c00000` (1 MiB NVDEC GSC) | **Host1x CDMA pushbuffers, VIC (`0x23`), NVENC (`0x2b`), NVDEC** | Owns 16 MiB `DevAS` (`SVC 0x56/57/5a`) for VIC/NVENC fw & pushbuffers; receives `nvservices` 4 GiB `DevAS` via TIPC cmd 2. Locks `0x80c00000` in EL3 via `spl:nv` cmd 6000(1). |
-| 6 | **`gsv1`** (`0x81`) | `0x13e50000` (`0xb000`, Host1x channels) | **Media/Codec Host1x GSV engines (`DeviceName 0x1c+8k`)** | Attaches `0x1c/24/2c/34` to 4 GiB `DevAS` (`SVC 0x56..0x5c`). **Unique private SVCs:** sole sysmodule with **`SVC 0x87` (`0xc9584`) / `SVC 0x88` (`0x43058`/`0xc9604`)** — 2-arg `(x0=VA, x1=size)` wrappers with `0xce01/0xd001/0xd401` mapping for 0x87 and panic-on-error for 0x88; allocator `0xc92c0` maps VA ranges from gsv1's pool object `0xc57988` (secure/protected counterpart of `SVC 0x90/91`), release `0x42f20` waits for `MemoryInfo.device_refcount==0` before SVC 0x88; see [GSV1-SVC87-88-AUDIT.md](GSV1-SVC87-88-AUDIT.md). Plus `SVC 0x80/84/85/90/91`. |
+| 6 | **`gsv1`** (`0x81`) | `0x13e50000` (`0xb000`, Host1x channels) | **Media/Codec Host1x GSV engines (`DeviceName 0x1c+8k`)** | Attaches `0x1c/24/2c/34` to 4 GiB `DevAS` (`SVC 0x56..0x5c`). **Unique private SVCs:** sole sysmodule with **`SVC 0x87` (`0xc9584`) / `SVC 0x88` (`0x43058`/`0xc9604`)** — 2-arg `(x0=VA, x1=size)` wrappers with `0xce01/0xd001/0xd401` mapping for 0x87 and panic-on-error for 0x88; allocator `0xc92c0` maps VA ranges from gsv1's pool object `0xc57988` (secure/protected counterpart of `SVC 0x90/91`), release `0x42f20` waits for `MemoryInfo.device_refcount==0` before SVC 0x88; see [GSV1-SVC87-88-AUDIT.md](GSV1-SVC87-88-AUDIT.md). Plus `SVC 0x80/84/85` (KAC, verified 2026-12-28). **Not `0x90/0x91`** — gsv1's secure pool is the `0x87/0x88` pair, not the insecure `0x90/0x91` one. |
 | 7 | **`gsv3` / `gsv4`** (`0x83`/`0x84`) | `0x13e70000` / `0x13e80000` (`0xb000` ea) | **GSV engines (`0x1e+8k`, `0x1f+8k`)** | 4 GiB `DevAS` (`SVC 0x56..0x5c`), Host1x channel pushbuffers strictly IOVA-translated via SMMU. |
-| 8 | **`vi2.autogen`** (`0x63`) | `0x13800000` (`0xf0000` NVDISPLAY), `0x13e90000` (Host1x), `0x155c0000`, **`0x60000000` (`0x1c00000` = 28 MiB)**, `0x03990000`, 4 aux pages | **NVDISPLAY DMA pushbuffers/notifiers/scanout (`0x09/0x0a`, `0x20+8k`, `0x21+8k`)** | Attaches display engines via `SVC 0x56..0x5c` (`tegra-smmu` + `SVC 0x90/91`). Shares `0x60000000..0x61bfffff` aperture tracked in `nvkernel` `0x1872e0`. |
+| 8 | **`vi2.autogen`** (`0x63`) | `0x13800000` (`0xf0000` NVDISPLAY), `0x13e90000` (Host1x), `0x155c0000`, **`0x60000000` (`0x1c00000` = 28 MiB)**, `0x03990000`, 4 aux pages | **NVDISPLAY DMA pushbuffers/notifiers/scanout (`0x09/0x0a`, `0x20+8k`, `0x21+8k`)** | Attaches display engines via `SVC 0x56..0x5c` (`tegra-smmu`). **The `0x90/0x91` insecure-map pair is NOT in vi2's KAC** (verified 2026-12-28; vi2 holds none of `0x84/85/87/88/90/91`) — any insecure mapping is done for it by `nvkernel` (`0x90`). Shares `0x60000000..0x61bfffff` aperture tracked in `nvkernel` `0x1872e0`. |
 | 9 | **`audio`** (`0x14`) | **`0x0a000000` (`0xd40000` = 13.25 MiB APE)** — includes ADMA (`0x0a930000`), ADSP (`0x0a9f0000`), AHUB/AMISC/SRAM | **APE ADMA (`DeviceName 0x01`, 24+ channels) + ADSP (`DeviceName 0x06`, Cortex/DSP core)** | 2× `SVC 0x56/57/58`, 3× `SVC 0x59`, 5× `SVC 0x5c`. Both ADMA channels and the ADSP coprocessor are strictly behind EL1 SMMU `DevAS` (`0x01` & `0x06`). |
 | 10 | **`sdcard`** (`0x89`) | `0x03400000` (SDMMC), `0x00104000`, `0x0c360000` | **SDMMC ADMA2 (`DeviceName 0x12`)** (+ NVMe client over `pcie` IPC for microSD Express) | Uses `SVC 0x56/57/5a` (`Aligned` DevAS) for SDMMC DMA; NVMe microSD Express DMA goes through `pcie` `DeviceName 0x0f`. |
 | 11 | **`gc`** (`0x62`) | `0x03460000` (GameCard ctrl), `0x02436000` | **GameCard DMA (`DeviceName 0x13`)** | Uses `SVC 0x56/57/5a/5c` (SMMU-isolated). |
@@ -161,9 +161,19 @@ Console results so far:
   - Pins are counted per page: two pins need two releases, and part of a range can be released on its own. A range with an unpinned hole is refused.
   - The donor exited with PA `0xaa0a0000` pinned; the console still ran 3 s later. What the kernel did with that page is unknown.
   - Not tested: a release through another process's handle, and mismatched release of a successful `0x84` mapping. The launcher's 12-byte space-2 lookup got `0xf601`. SM has no lookup by space (already shown with `am-helper`), so that part was removed.
+- `PIN-REMAP` (pid 238, tag `564d`, 2026-12-28): **no anomaly; 1 of 3 removal tests could run.**
+  - Transfer memory mapping, pinned (PA `0xb2010000`): unmap refused (`0xd401`), and so was `0x82` through the source address. After the correct release, unmap worked. The unmap was not tried with attribute `0x20` alone, so the pin and the attribute are not separated as the reason.
+  - Alias and shared memory mappings: `0x80` set was refused (`0xd401`), so they could not be prepared for a pin. Earlier tests on other memory types found that `0x81` needs that attribute, so these two kinds most likely cannot be pinned at all (`0x81` itself was not tried on them).
+  - Pinned heap page: read-only, alias and transfer memory were refused (`0xd401`), also with only `0x20` set. Uncached (`0x03`) was accepted in both cases; it keeps the page, and the PA after undoing it was unchanged.
+  - Everything was released cleanly. Not tested: another process's handle, and live `0x84` mappings.
+- `SVC-CHAT` (chat donor, pid 244, tag `5968`, 2026-12-28): **no anomaly, but no release of a real mapping could be tested.**
+  - `0x90` returned `0xd001` (out of memory) for `0x4000` and `0x1000`, as it did earlier for nvservices. Memory used was 0x263000 of 0xb429000, so the process limit is not the cause: the kernel's own pool had no page to give. Who holds it is not known.
+  - All seven bad calls without a mapping were refused: `0x91` on an unmapped range and with a wrapping size `0xd401`, on heap `0xdc01`, size 0 `0xca01`, unaligned `0xcc01`; `0x90` over heap `0xdc01`, wrapping `0xd401`.
+  - Not tested: wrong size, double or partial release, release while aliased or shared, clearing of new pages.
+  - `svcGetInfo` 35 with handle 0 gave **0**; with a process handle `0xe401` (invalid handle). 34 gave `0xe401` both times: it is `TransferMemoryHint` (libounce `svc.h`) and needs a transfer memory handle. It is not about the secure pool.
 - `GPU-RACE` (launcher `15df6ba1f571760f`): **`BLOCKED`, one round only.** 24 workers were reading (898 reads, live control passed). The unmap completed after 166 us, 778 us into the job. No worker reported another read after that, none saw the new data, and the job faulted. Round 2 did not start: `gsvGpuCreateSlotEvent` gave `0x200f3` because the launcher reused an event slot (fixed: a new slot for each session).
   - Second run (launcher `b524c598bb5129e3`): **`BLOCKED` in 5 of 5 rounds**. The unmap completed after 84-99 us, 695-1713 us into the job; 712-849 reads before it. No worker reported a read afterwards or saw the new data. A new GPU session after a fault works.
-  - Back-to-back unmaps sharing one invalidation: not worth a console test, by static reading of ordinary mappings (nvkernel sha256 `33338b00...`). Removal clears the PTEs (`0x14c10`), executes `dmb ish` (`0x14c20`) and only then samples the epoch (`0x7f5d0`). An odd sample means an invalidation is already running; per `nvkernel-epoch.md` the completion gate and state 4 then require the next one. Class3 mappings were not checked.
+  - Back-to-back unmaps sharing one invalidation: not worth a console test, by static reading of ordinary mappings (nvkernel sha256 `33338b00...`). Removal clears the PTEs (`0x14c10`), executes `dmb ish` (`0x14c20`) and only then samples the epoch (`0x7f5d0`). An odd sample means an invalidation is already running; per `nvkernel-epoch.md` the completion gate and state 4 then require the next one. Class3 mappings: checked statically 2026-12-28, no gap found (`README.md` §4.2).
 - `FUSE-DUMP`, first build (pid 217, tag `53e5`): the vi2 donor started, mapped the page and read `+0x1f0`, `+0x350`, `+0x6b0` and `+0x000..0x01c`. **The run ended in the row `+0x020..0x03c`; the user reported a crash.** The next build reads only the four offsets that stock modules use and the words outside Linux's `tegra234_fuse_keepouts` (289 words, base `0x100`), one at a time, and skips the 16-byte group of any word that crashed earlier (`fuse-skip.txt`). Tegra239 may differ from Tegra234.
   - Second build (pid 217, tag `5b80`): 45 reads worked, `+0x068` to `+0x284`; the log ends at `+0x288`. That word is allowed on Tegra234. The next run skips `+0x280..0x28c`. Third build (tag `5506`): CpuSpeedo0 `0x5c8`, SocSpeedo0 `+0x134` = `0x5d4`, SocIddq `+0x140` = `0x3b3`, CpuIddq `+0x478` = `0x28e`. The last three are blocked by Linux on Tegra234 but read fine here, so its list does not match Tegra239. The log ends at `+0x288` again: the launcher logged `none`, so it had not detected the earlier crash (the next run logged the file as missing). It now keeps its own copy, `fuse-last.txt`, and logs the last line it found. Fourth build (tag `5ccb`): new reads `+0x298..0x40c`, then the log ends at `+0x4d8`. Apb2JtagDisable `+0x298` = 1, OdmInfo `+0x29c` = 0, TpcDisable `+0x30c` = 0, `+0x3f0..0x3fc` all ones (unnamed). OdmId `+0x408/0x40c` is set and not copied here. Fifth build (tag `5224`, log in `kai-local/audit/fuse-last.txt`): the skip list `4d8` reached the donor. It reads `+0x64c..0x678` and `+0x520..0x540` first. PublicKeyHash second half `+0x65c..0x678` is set, so all 512 bits are known. `+0x520..0x53c` (SysFwRatchet0-3, CcplexUcode and Mb1 field ratchets) are all 0, IntegrityCheckEnable `+0x540` = 1, Usb2NvJtagDisable `+0x590` = 1. The log ends at `+0x5a4`; the sixth build leaves out `+0x4d8/0x4dc` and `+0x5a4..0x5ac`, and reads `+0x920..0x9a4` (PkcPubkeyHash1/2, RevokePkH0/1) and `+0xbd4` (PscBlFieldRatchet) first. Sixth build (tag `5152`, log in `kai-local/audit/fuse-dump.txt`): PkcPubkeyHash1 `+0x920..0x95c` and PkcPubkeyHash2 `+0x960..0x99c` are both set and differ from PublicKeyHash. **RevokePkH0 `+0x9a0` = 1**, RevokePkH1 `+0x9a4` = 0: by name, PublicKeyHash is revoked and PkcPubkeyHash1 is the current key (inference, not tested). **PscBlFieldRatchet `+0xbd4` = `0x7f`** (7 bits set), although Linux blocks it on Tegra234. ZeroizeDis `+0x9a8` = 1, unnamed `+0x9b8` = 1. The log ends at `+0x9bc`. Reads that ended a run so far: `+0x020` row, `0x288`, `0x4d8`, `0x5a4`, `0x9bc`. Not read yet: `+0x5b0..0x5b8`, `+0x5f0/0x5f4`, `+0x8e8..0xbc8`. The fourth build leaves out `+0x288/0x28c` and prints the list it received. T23x names: https://switchbrew.org/wiki/Switch_2:_Fuses (from the Tegra234 fskp). There `+0x288` is OptGpcDisable, `+0x164..0x180` is the first half of the 512-bit PublicKeyHash (second half `+0x65c..0x678`), and SecureBootKey, Kdk0, OemK1/K2 and the FSKP keys have no MMIO address listed. Values are not copied here: `+0x200..0x218` hold the chip's unique ID.
   - Limit: a fault stops the whole job, so a late read whose result was never written back would be missed.
@@ -173,11 +183,201 @@ Console results so far:
 | `KIP-WATCH`, `KIP-WATCH-GET` | Does a crashed boot process stay attachable? Start the watcher **before** any crash test: kaiHEN's launch path still goes through PM and Loader. Reports use erpt (NAND). | all resident pids `0xfa01` at start |
 | `GPU-UNMAP` | Can the GPU read our page after unmap? Also: can a page be unregistered, or lose attr `0x20`, while mapped? | both refused, then `BLOCKED` by a GPU fault |
 | `GPU-FREE` | Same, after unregister and clearing attr `0x20` | `BLOCKED` |
+| `GPU-GRANULE` | One 4 KiB page is registered: which pages can FECS read (no GPU page tables involved), and does that end after release? See §5.1 | `OVER-EXPOSED`: all 16 pages of the 64 KiB block while registered, nothing after unregister |
 | `GPU-RACE` | Unmap while a GPU job is reading the page: can a read still return data written after the completion event? Up to 5 rounds. `nvkernel-unmap.md` leaves pending GPU access and real invalidation timing open. | `BLOCKED` by a GPU fault in each round |
 | `FUSE-DUMP` | Read-only dump of the allowed words of fuse page `0x03810000` as `vi2.autogen`, whose policy maps it and may use `srepo:u`. Stock vi2 (`0x33bd70`, `0x270ee8`) and usb.gen2 (`0x9e0c4`) read this page. Replaces `USB-FUSE`: usb.gen2 has no free service name to report through, and no SVC `0x4e`. | all allowed words in `fuse-dump.txt` |
 | `SVC-SECURE` | Mismatched `0x87`/`0x88` as gsv1 | every bad release refused |
 | `SVC-PIN` | Mismatched `0x81`/`0x82`, `0x84`/`0x85` as nvkernel, own process only; ends by exiting with a page pinned | every bad release refused, console survives |
+| `SVC-CHAT` (run 2026-12-28, result above) | Mismatched `0x90`/`0x91` as chat, own memory only: wrong ranges, double and partial release, release while an alias or transfer memory still uses the page, and whether new pages arrive cleared (counts only). Also logs `svcGetInfo` 34/35. Reports through `srepo:u` RAM to SD (`svc-chat.txt`) | every bad release refused. `0x90` may fail with `0xd001` as it did for nvservices; then only the calls without a mapping are tested |
+| `PIN-REMAP` (run 2026-12-28, result above) | Can the memory behind a pin be taken away? Pins our own alias, transfer memory and shared memory mappings and tries to unmap them; then reprotects, aliases and shares pinned heap pages. Each has a control without a pin. Reports through `srepo:u` RAM to SD (`pin-remap.txt`), no NAND write by the probe | every unmap refused while pinned |
 
 - `svc-lifetime.nso` waits for each step to be saved to SD before running it. After a crash, the last log line is the call that caused it.
 - Static research says nvkernel refuses to unregister a mapped page (`0x304f3`, `nvkernel-translation.md`, Worker102).
-- NPDM kernel policy (`npdm-matrix.json`): nvkernel has no `0x91`; gsv1 has neither `0x90` nor `0x91`.
+- NPDM kernel policy (ground truth decoded from the NPDM KAC bytes, 2026-12-28): `0x91` is held by
+  `chat` **only**; `0x90` by `nvservices`, `nvkernel`, `chat`; `0x87/0x88` by `gsv1` only; ACID flags
+  bit 6 (`0x40`) by exactly `nvservices`, `nvkernel`, `gsv1` (the three `0x84/0x85` holders). nvkernel's
+  binary contains an `svc #0x91` thunk (`0x310`) but its KAC does not grant it.
+
+### 5.1 SMMU window size and teardown (`GPU-GRANULE`, run 2026-12-28: OVER-EXPOSED, closes)
+
+**Result (one run, all controls passed).** Registering one 4 KiB page opens its whole
+64 KiB physical block to FECS. The window closes at unregister.
+
+| Step | Our pages readable in block `0x342c00000` | Readable 64 KiB blocks, 0..14 GiB |
+|---|---|---|
+| attr `0x20` only | 0 | 4,891 |
+| registered (0x1000 bytes) | **16 of 16** | 4,892 |
+| mapped | 16 of 16 | 4,892 |
+| unmapped, still registered | 16 of 16 | 4,892 |
+| unregistered | 0, all 16 blocked | 4,891 |
+| attr cleared | 0, all 16 blocked | 4,891 |
+
+- Registration opens the window, not the GPU mapping. `Unmap` alone does not close it.
+- Exactly one block opened; the buffer's other 31 blocks stayed closed.
+- The marker changed every step, so these are live reads, not stale cache data.
+- Not tested: the short time around unregister (each look comes seconds later), and
+  registrations larger than one page.
+
+**Can a neighbour belong to another process? Still open.** Offline, 2026-12-28:
+- In the `new/newnew` sweep, block `0xf03d` holds pages of two GPU address spaces (roots
+  `0xf0756000` and `0xfd967000`). Their private ranges differ (`0x59...` against
+  `0x38...`/`0x39...`), so they are probably two processes. But all these pages are mapped
+  at `0xc002......` in both, which looks like driver memory, so one driver process may own
+  the whole block. This does not prove mixed ownership.
+- NPDM pool field (ACID flags bits 2-5, Switch 1 layout assumed): 68 system programs have
+  2, including nvservices, gsv1 and nvkernel; 22 applets have 1. If pools are separate, a
+  launcher or applet page cannot sit next to system-process memory; a donor's page could.
+  Which pool the KIPs use was not checked.
+
+**`PAGE-MAP`** (run 2026-12-28, tag `519d`: `PARTLY OWNED`). `svc-lifetime.nso` with the argument
+`map`, as nvkernel (pool field 2, the only program allowed `0x81`). It looks up the
+physical address of each of its own data, stack and heap pages (`0x80` set, `0x81`, `0x82`,
+`0x80` clear, one page at a time) and lists 64 KiB blocks that it owns only partly. No
+GPU, no read of other memory, report through the srepo RAM relay to SD (no erpt).
+
+| Verdict | Meaning |
+|---|---|
+| `ALL OURS` | no partly owned block in this run; route looks closed for this donor |
+| `PARTLY OWNED` | other pages in the block are free **or** someone else's; ownership needs a follow-up |
+| `UNDECIDED` | the only gaps are probably our own code pages, which are not looked up |
+
+**`PAGE-MAP` result (one run).** 562 of the donor's pages were found: 34 blocks are all
+ours, 1 holds our data and probably our code, 4 are partly owned:
+
+| Block | Our pages (`O`) |
+|---|---|
+| `0xa0680000` | `.O..O..O......O.` |
+| `0xa0750000` | `......O.........` |
+| `0xa81a0000` | `...............O` |
+| `0xa81d0000` | `.........O......` |
+
+- The process image is 87 pages: 5 whole 64 KiB blocks from `0xa07b0000`, then 7 leftover
+  4 KiB pages in these 4 blocks. A fresh block would have given 7 pages in a row, so the
+  leftovers were filled from blocks that were already broken up.
+- If the allocator merges free pages as on Switch 1, a broken-up block has at least one page
+  in use. So other owners in these blocks are likely. **Not proven:** nothing was read, and
+  the owner could be the kernel, a system process or an applet.
+- 57 pages in the 4 blocks are not known to be ours. The 4 stack pages could not be looked
+  up (`0x80` = `0xd401`), so at most 4 of the 57 are our stack.
+- Heap is no use here: all 32 heap blocks are ours. Only image leftovers land in such blocks.
+- Not done yet: registering such a page with the GPU. The launcher cannot do it for its own
+  pages (applet pool). It needs a pool-2 donor that has SVC `0x80` and a GPU service: `chat`
+  (`gsv:s3`), kept alive while the nvservices donor reads through FECS, or nvservices itself
+  through `gpuk:drv`. `am`, `capsrv2`, `lrp`, `adraw`, `vi2` and `gsv4` have no `0x80`.
+
+**`PAGE-EXPOSE`** (donor mode 37, run 2026-12-28, tag `f04f`: NOT EXPOSED). The whole chain in the one
+process that can do it: the `nvservices` donor. Stock `nvkernel`'s `gpuk:drv`
+`KDriverSession` command `415` (handler `0x119ea0` → `0x11eda0` → `0x53c60`, the client
+memory-registration routine) pins a single page's physical extent and returns its PA. The
+donor:
+
+1. picks its own highest writable image page (`CodeMutable`, RW — the leftover kind
+   `PAGE-MAP` found in partly owned blocks), writes the mode-36 marker to it, SVC `0x80`
+   sets attr `0x20`;
+2. opens `gpuk:drv`, `KDriverRoot` cmd 1 → session, cmd 12 → event;
+3. cmd `415` on that one page → PA + token (this is the registration);
+4. runs the mode-36 granule read of that PA's 64 KiB block;
+5. cmd `102` unregisters, SVC `0x80` clears the attr.
+
+Only the one registration changes state; no write touches memory that is not the donor's
+own, and it is undone before exit. The report is through `erpt` (**NAND**), like
+`GPU-GRANULE`.
+
+First run (tag `7a17`, 2026-12-28): no result. `open('gpuk:drv')`=0, then `KDriverRoot` cmd 1
+returned `0xf601` (SessionClosed). Cause: the donor used `smGetService`, which sends a CMIF
+`QueryPointerBufferSize` (type 5) to each new session. `gpuk:drv` is TIPC only and closes the
+session on it, so cmd 1 never arrived; ids 2 and 3 were sent on the same dead session. Fixed
+with `smGetServiceOriginal` (raw handle). The second
+run confirmed the fix. The id was not the problem: it is any nonzero key, unique among two slots
+(duplicate `0x200f3`, full `0x80f3`), and id 1 already worked in `GPUK-FUZZ`. Stock nvservices
+holds the key `'nvgp'` (`0x7067766e`), so do not reuse it. The layouts of cmd 12, 102 and 415
+match the stock nvservices senders (`0xffe40`, `0x1005c0`, `0x1008b0`).
+
+**Result (second run, tag `f04f`).** Cmd 1, 12, 415 and 102 all returned 0. Cmd 415 registered
+our page at PA `0xa0681000`, in block `0xa0680000`, which `PAGE-MAP` had also found partly owned.
+While it was registered: `own=0 blind=16 other=0`. The 0..14 GiB sweep found 4,891 readable
+blocks, the same count as `GPU-GRANULE` with nothing registered, and none in
+`0x83400000..0xd7000000`. The FECS self-test passed, so the reads worked.
+
+Repeated twice (tags `b7e9`, `1ed0`), same result: pages `0xa81a1000` and `0xa81a6000`, both in
+block `0xa81a0000` (also partly owned in `PAGE-MAP`), `own=0 blind=16 other=0`, 4,891 readable
+blocks. So three runs, three pages, two blocks, none opened.
+
+- The nvkernel routine is not what differs from `GPU-GRANULE`. Worker, driver and GSV
+  registration (`0x45ed0`, `0x11ee80`, `0xe84bc`) all call `0x53c60` with the same SVC `0x81`;
+  only a session-type tag differs (`0x1000000`, `0x2000000`, `0x3000000`).
+- What differs: the memory (system-pool image page here, applet heap at `0x342c00000` there),
+  the calling process, and the service in front of nvkernel. `FECS-D11` also saw system-pool
+  pages stay blocked after a pin.
+- Control `GRANULE-415` (`probe_gpu_granule.c`, run 2026-12-28, verdict `CMD 415 OPENS HEAP
+  MEMORY`). The launcher's own heap page, block `0x342c00000`, new marker for each look:
+
+  | Step | Our pages readable | Readable blocks, 0..14 GiB |
+  |---|---|---|
+  | attr `0x20` only | 0 | 4,901 |
+  | registered with cmd 415 | **16 of 16** | 4,902 |
+  | released with cmd 102 | 0, all 16 blocked | 4,901 |
+  | registered through gsv (positive control) | 16 of 16 | 4,902 |
+
+- So cmd 415 does open a window, and the `PAGE-EXPOSE` blocks stayed shut because of the memory
+  or its owner. The command and the service in front of nvkernel are ruled out as the cause.
+- Page type is an unlikely cause: `FECS-D11` pinned a system-pool **heap** page (`0xaac00000`) and
+  it stayed blocked, like the image pages here. Pool and owning process are not separated, because
+  the process decides the pool. The physical range fits best: no sweep found a readable block in
+  `0x83400000..0xd7000000`.
+- cmd 415 is SVC `0x81` plus bookkeeping (static, `0x119ea0` -> `0x11eda0` -> `0x53c60`): no other
+  memory SVC in that call tree, and nvkernel has no SMMU SVC (`0x56..0x5c`) in its code. So the
+  kernel itself most likely opens the window inside `0x81` and closes it inside `0x82`, and leaves
+  system-pool memory out. That may also be why GPU services use SVC `0x90` for buffers in
+  `0xd7xxxxxx`; not tested.
+- **Route closed on this evidence:** three registered system-pool pages in two partly owned
+  blocks exposed nothing. Applet blocks do open, but their neighbours should be applet memory.
+
+| Granule line | Meaning |
+|---|---|
+| `own=1 other=0 blind=15` | the window opened for our page only; neighbours stay blocked. Route closed |
+| `own=1 other>0` | **foreign pages in our block are readable** — the exposure this whole section is about. `???` pages hold data we never wrote |
+| `own=0 blind=16` | the window did not open for this page. **This is what all three runs gave**; `GRANULE-415` shows that the command itself works |
+
+A neighbour's content could still be free memory or another copy of our own image; `other>0`
+with recognisable foreign data is what would matter. No result here reaches kernel or KIP
+memory by itself.
+
+**Gap in the earlier tests.** `GPU-UNMAP`, `GPU-FREE` and `GPU-RACE` read through a GPU
+virtual address, so a removed GPU page-table entry was enough to block them. FECS method
+`0x67` does not use those tables. Whether the SMMU window closes had not been tested before this run.
+
+**Offline evidence for a 64 KiB window** (`kai-local/tools/sweep_exposure.py new/newnew`,
+2026-12-25 sweep, 1,651 blocks):
+- 164 blocks are only partly mapped by the captured GPU page tables. They hold 1,079
+  4 KiB pages with no captured mapping. **None reads as blocked** (`0xffffffff`), and
+  631 hold data: HOME menu text, layouts, cubin metadata.
+- Clearest case: in `0xdc5a` only page 0 is mapped, but all 16 pages are readable. The
+  next block, `0xdc5b`, is fully blocked.
+- Other explanations are not excluded: memory registered in larger pieces than it is
+  mapped, or an address space the sweep did not capture. Selection limit: a block whose
+  first word is blocked is never captured.
+- Everything identified in those pages is userland heap. No kernel or KIP data was found.
+
+**What opens the window is the pin, but not for system-pool memory.** In `FECS-D11` the donor's
+own system-pool page stayed blocked while pinned by `0x81`. Applet heap pinned by the same SVC
+(through gsv or cmd 415) was readable.
+
+**How `GPU-GRANULE` worked (done, results above).** The launcher marks all 512 pages of its own 2 MiB buffer and registers only
+page 0. FECS maps memory after each step: attr set, registered, mapped, unmapped,
+unregistered, attr cleared. The marker changes each time. No GPU job, no writes to
+other memory. Each of the 6 steps launches the nvservices donor, which reports through
+erpt (**NAND**).
+
+| Verdict | Meaning |
+|---|---|
+| `EXACT` | 4 KiB windows that close; the offline evidence has another cause and this route ends |
+| `OVER-EXPOSED ...` | neighbours are readable while registered. Useful only if a neighbour can belong to someone else |
+| `WINDOW STAYED OPEN` | our released page is still readable: a real isolation bug. Reboot before anything else |
+| `INCONCLUSIVE` | a control failed; says nothing |
+
+Heap normally comes in large blocks, so the neighbours of a heap page are usually our
+own. No result here gives kernel access by itself.
+
+**Also checked 2026-12-28:** of 90 NPDMs, only `creport` has debug flags, and only
+`ForceDebugProd` (2). The `0xfa01` on running KIPs cannot be avoided with another donor.

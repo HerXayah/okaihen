@@ -21,6 +21,8 @@
 #define PROBE_BUS_LOG_PATH       "sdmc:/kaihen/logs/bus-probe.txt"
 #define PROBE_BUS_NSO_PATH       "/kaihen/bin/donors/bus-probe.nso"
 #define PROBE_FUSE_LOG_PATH      "sdmc:/kaihen/logs/fuse-dump.txt"
+#define PROBE_FUSE2_LOG_PATH     "sdmc:/kaihen/logs/fuse-dump2.txt"
+#define PROBE_FUSE2S_LOG_PATH    "sdmc:/kaihen/logs/fuse-dump2s.txt"
 #define PROBE_CARVEOUT_DUMP_PATH "sdmc:/kaihen/dumps/gpu_carveout_082000000_083400000.bin"
 #define PROBE_CARVEOUT_SIZE      0x01400000u
 #define PID_NVSERVICES           0x0400000000000019ULL
@@ -50,12 +52,16 @@
 #define PROBE_KIP_WATCH_LOG_PATH "sdmc:/kaihen/logs/kip-watch.txt"
 #define PROBE_CREPORT_NSO_PATH   "/kaihen/bin/donors/creport-dump.nso"
 #define PROBE_ACTMON_CAR_LOG_PATH "sdmc:/kaihen/logs/actmon-car.txt"
+#define PID_CHAT                 0x040000000000004aULL
 #define PID_GSV1                 0x0400000000000081ULL
 #define PROBE_GSV1_LOG_PATH      "sdmc:/kaihen/logs/gsv1-probe.txt"
 #define PROBE_GSV1_NSO_PATH      "/kaihen/bin/donors/gsv1-probe.nso"
 
 #define PROBE_SVC_LIFETIME_NSO_PATH "/kaihen/bin/donors/svc-lifetime.nso"
 #define PROBE_SVC_PIN_LOG_PATH    "sdmc:/kaihen/logs/svc-pin.txt"
+#define PROBE_SVC_CHAT_LOG_PATH   "sdmc:/kaihen/logs/svc-chat.txt"
+#define PROBE_PIN_REMAP_LOG_PATH  "sdmc:/kaihen/logs/pin-remap.txt"
+#define PROBE_PAGE_MAP_LOG_PATH   "sdmc:/kaihen/logs/page-map.txt"
 #define PROBE_SVC_SECURE_LOG_PATH "sdmc:/kaihen/logs/svc-secure.txt"
 
 static inline Result probe_open_via_proxy(Service* sm_proxy, const char* name, Handle* out_h) {
@@ -112,6 +118,8 @@ void probe_run_nvgpu_donor_fecs_custom(Service* hen, Service* sm_proxy, u64 pin_
                                        u32 pin_expected, FILE* log);
 void probe_run_nvgpu_donor_fecs13(Service* hen, Service* sm_proxy, u64 pin_pa,
                                   u32 pin_expected, FILE* log);
+void probe_run_nvgpu_donor_granule(Service* hen, Service* sm_proxy, u64 block_pa,
+                                   u32 marker, FILE* log);
 void probe_run_fecs_isolation(Service* hen, Service* sm_proxy, FILE* log);
 void probe_run_fecs_d13(Service* hen, Service* sm_proxy, FILE* log);
 void probe_run_nvkernel_donor(Service* hen, Service* sm_proxy, FILE* log);
@@ -129,9 +137,15 @@ void probe_kip_watch_start(Service* hen, Service* sm_proxy, FILE* log);
 void probe_kip_watch_get(Service* hen, Service* sm_proxy, FILE* log);
 void probe_gpu_unmap(Service* hen, Service* sm_proxy, FILE* log);
 void probe_gpu_free(Service* hen, Service* sm_proxy, FILE* log);
+void probe_gpu_granule(Service* hen, Service* sm_proxy, FILE* log);
+void probe_gpu_granule_415(Service* hen, Service* sm_proxy, FILE* log);
 void probe_gpu_race(Service* hen, Service* sm_proxy, FILE* log);
 void probe_svc_lifetime(Service* hen, Service* sm_proxy, u64 program_id, const char* path, FILE* log);
+void probe_pin_remap(Service* hen, Service* sm_proxy, FILE* log);
+void probe_page_map(Service* hen, Service* sm_proxy, FILE* log);
 void probe_fuse_dump(Service* hen, Service* sm_proxy, FILE* log);
+void probe_fuse_dump2(Service* hen, Service* sm_proxy, FILE* log);
+void probe_fuse_dump2s(Service* hen, Service* sm_proxy, FILE* log);
 void probe_run_gsv1_donor(Service* hen, Service* sm_proxy, FILE* log);
 void probe_actmon_car(Service* hen, Service* sm_proxy, FILE* log);
 

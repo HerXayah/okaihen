@@ -52,6 +52,33 @@ void probeGspMem(u64 va_bar0, AppendFn append);
 void probeGspScheduler(u64 va_bar0, AppendFn append);
 // Mode 33: dump of the EMEM scheduler queues through EMEM port 3 (gsp_mem_audit.cpp).
 void probeGspQueueMemory(u64 va_bar0, AppendFn append);
+// Mode 36 (probeFecsExternalReadMethod): coarse map, then which 4 KiB pages of the
+// launcher's marked buffer FECS can read. Args: known block PA (or 0), marker (low 9 bits 0).
+// Modes 34/35: GSP reads an address through scheduler command 0x10. Writes the live
+// command queue; 35 adds one word of system memory (gsp_mem_audit.cpp).
+void probeGspCommandRead(u64 va_bar0, bool system_memory, AppendFn append);
+// Mode 37 (PAGE-EXPOSE, gpuk_register.cpp): register one of the donor's own image
+// pages via gpuk:drv cmd 415, then mode-36 granule-read its 64 KiB block.
+void probeGpukExposePage(u64 va_bar0, AppendFn append);
+// Mode 38 (GSP-BAR0-RO, gsp_mem_audit.cpp): pure read-only BAR0 security
+// snapshot: GSP fuse block, PFB MMU client PLMs, PFB VPR/WPR control, GSP
+// falcon DMA/PLM and PRISCV PLM/BCR. Zero writes, no port latches.
+void probeGspBar0RoSnapshot(u64 va_bar0, AppendFn append);
+// Mode 39 (GSP-READ-MEM, gsp_mem_audit.cpp): the live GSP scheduler reads
+// single words (DMEM/IMEM landmarks, ACR tail, L2-PRIV registers) through the
+// proven command-0x10 path. WRITES THE LIVE QUEUE; reboot right after.
+void probeGspReadMem(u64 va_bar0, AppendFn append);
+// Mode 40 (GSP-DUMP, gsp_mem_audit.cpp): full live EMEM/IMEM/DMEM dump into
+// three 0x5a00000x-headed raw chunks via the erpt path (launcher collects to
+// sdmc:/kaihen/dumps/gsp-dump-<tag>.bin). WRITES THE LIVE QUEUE with the
+// ring-wrap protocol; reboot right after.
+void probeGspFullDump(u64 va_bar0, AppendFn append);
+// Mode 41 (PRGNLCL, gsp_mem_audit.cpp): probe + dump the one PMP-allowed
+// aperture left unexplored by the B3 retail manifest — PRGNLCL
+// 0x01400000..0x014fffff — at verified offsets, then confirmatory
+// PMP-expected trap probes (BROM/0x01280000/GSP_PLM) last. WRITES THE LIVE
+// QUEUE; reboot right after.
+void probeGspPrgnlclDump(u64 va_bar0, AppendFn append);
 void probeFecsMethodQueue(u64 va_bar0, AppendFn append);
 void probeFecsMethodErrorPath(u64 va_bar0, AppendFn append);
 void probeFecsMethodDmemWrite(u64 va_bar0, AppendFn append);

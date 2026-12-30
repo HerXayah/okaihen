@@ -4,12 +4,15 @@ LIBOUNCE ?= $(DEVKITPRO)/libounce
 include $(LIBOUNCE)/switch2_cpu.mk
 
 PREFIX := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
-OUT := build
+# FUSE_ONLY=0x1c0: the vi2 fuse dump reads only that word (own build folder).
+FUSE_ONLY ?=
+OUT := build$(if $(FUSE_ONLY),-fuse-$(FUSE_ONLY))
 ARCH := $(SWITCH2_CPU) -mtp=soft -fPIE
 CXXFLAGS := $(ARCH) -std=gnu++20 -O2 -Wall -Wextra -Werror \
     -Wno-missing-field-initializers -fno-exceptions -fno-rtti \
     -ffunction-sections -fdata-sections -MMD -MP \
-    -D__SWITCH__ -D__SWITCH2__ -I$(LIBOUNCE)/include -I../../../libkaihen/include
+    -D__SWITCH__ -D__SWITCH2__ -I$(LIBOUNCE)/include -I../../../libkaihen/include \
+    $(if $(FUSE_ONLY),-DFUSE_ONLY=$(FUSE_ONLY))
 LDFLAGS := $(ARCH) -specs=$(OUT)/switch.specs -Wl,--gc-sections \
     -Wl,-Map,$(OUT)/svc-lifetime.map
 
